@@ -15,20 +15,47 @@ export interface Pill {
   strip: StripColor;
   status: PillStatus;
   takenAt?: number | undefined;
+  /** Last day (yyyy-MM-dd) of the course, when the doctor gave a duration. */
+  endsOn?: string | undefined;
+  /** Extra doctor instruction, e.g. "with warm water". */
+  note?: string | undefined;
 }
 
 export interface LogEntry {
   id: string;
   at: number;
   text: string;
-  via: "voice" | "manual" | "system";
+  via: "voice" | "manual" | "system" | "reminder";
+}
+
+export interface DaySummary {
+  day: string;
+  taken: number;
+  total: number;
+}
+
+/** "HH:mm" 24-hour reminder time for each part of the day. */
+export type ReminderTimes = Record<TimeSlot, string>;
+
+export interface ReminderRecord {
+  shownAt?: number | undefined;
+  snoozeUntil?: number | undefined;
 }
 
 export interface NalamState {
   day: string;
   pills: Pill[];
   log: LogEntry[];
+  /** Past days, newest first. */
+  history: DaySummary[];
+  reminderTimes: ReminderTimes;
+  reminders: Partial<Record<TimeSlot, ReminderRecord>>;
+  /** Tablets left at home, keyed by lower-case medicine name. */
+  stock: Record<string, number>;
 }
+
+export const DEFAULT_REMINDER_TIMES: ReminderTimes = { morning: "08:30", afternoon: "13:30", night: "20:30" };
+export const SLOTS: TimeSlot[] = ["morning", "afternoon", "night"];
 
 export const LANGS: { id: Lang; label: string }[] = [
   { id: "en", label: "English" },
@@ -236,25 +263,75 @@ export function createSeed(now: Date): NalamState {
   const takenAt = Math.min(morning.getTime(), now.getTime());
   const pills: Pill[] = [
     { id: makeId(), name: "Metformin", dose: "500mg", slot: "morning", meal: "after", strip: "silver", status: "taken", takenAt },
-    { id: makeId(), name: "Dolo", dose: "650mg", slot: "afternoon", meal: "after", strip: "blue", status: "due" },
+    { id: makeId(), name: "Dolo", dose: "650mg", slot: "afternoon", meal: "after", strip: "blue", status: "due", endsOn: dayKey(addDays(now, 2)) },
     { id: makeId(), name: "Amlodipine", dose: "5mg", slot: "night", meal: "after", strip: "pink", status: "upcoming" },
   ];
+  // A believable past week so the progress chart isn't empty on first open.
+  const pastTaken = [3, 3, 2, 3, 3, 3];
   return {
     day: dayKey(now),
     pills: normalizeStatuses(pills),
     log: [
       { id: makeId(), at: takenAt, text: "Parent confirmed: Morning Silver Strip Taken via Voice", via: "voice" },
     ],
+    history: pastTaken.map((taken, i) => ({ day: dayKey(addDays(now, -(i + 1))), taken, total: 3 })),
+    reminderTimes: { ...DEFAULT_REMINDER_TIMES },
+    reminders: {},
+    stock: { metformin: 24, dolo: 4, amlodipine: 18 },
   };
+}
+
+export function addDays(d: Date, n: number): Date {
+  const x = new Date(d);
+  x.setDate(x.getDate() + n);
+  return x;
+}
+
+/** Fill in fields added in later versions so older saved data keeps working. */
+export function hydrateState(raw: Partial<NalamState>, now: Date): NalamState {
+  if (!raw || !Array.isArray(raw.pills) || typeof raw.day !== "string") return createSeed(now);
+  return rollOverDay(
+    {
+      day: raw.day,
+      pills: raw.pills,
+      log: Array.isArray(raw.log) ? raw.log : [],
+      history: Array.isArray(raw.history) ? raw.history : [],
+      reminderTimes: { ...DEFAULT_REMINDER_TIMES, ...(raw.reminderTimes ?? {}) },
+      reminders: raw.reminders ?? {},
+      stock: raw.stock ?? {},
+    },
+    now,
+  );
 }
 
 /** A new calendar day keeps the schedule but resets every pill to pending. */
 export function rollOverDay(state: NalamState, now: Date): NalamState {
-  if (state.day === dayKey(now)) return state;
+  const today = dayKey(now);
+  if (state.day === today) return state;
+  const summary: DaySummary = {
+    day: state.day,
+    taken: state.pills.filter((p) => p.status === "taken").length,
+    total: state.pills.length,
+  };
+  const finished = state.pills.filter((p) => p.endsOn && p.endsOn < today);
+  const pills = state.pills
+    .filter((p) => !p.endsOn || p.endsOn >= today)
+    .map((p) => ({ ...p, status: "upcoming" as const, takenAt: undefined }));
+  const log: LogEntry[] = [{ id: makeId(), at: now.getTime(), text: "New day started — all medicines reset", via: "system" }];
+  if (finished.length)
+    log.unshift({
+      id: makeId(),
+      at: now.getTime(),
+      text: `Course finished: ${[...new Set(finished.map((p) => p.name))].join(", ")}`,
+      via: "system",
+    });
   return {
-    day: dayKey(now),
-    pills: normalizeStatuses(state.pills.map((p) => ({ ...p, status: "upcoming", takenAt: undefined }))),
-    log: [{ id: makeId(), at: now.getTime(), text: "New day started — all medicines reset", via: "system" }],
+    ...state,
+    day: today,
+    pills: normalizeStatuses(pills),
+    log,
+    history: [summary, ...state.history.filter((h) => h.day !== state.day)].slice(0, 30),
+    reminders: {},
   };
 }
 
@@ -270,7 +347,7 @@ function detectSlot(text: string): TimeSlot | undefined {
   return (Object.keys(SLOT_WORDS) as TimeSlot[]).find((s) => SLOT_WORDS[s].test(text));
 }
 
-function titleCase(s: string): string {
+export function titleCase(s: string): string {
   return s
     .split(/\s+/)
     .filter(Boolean)
@@ -463,8 +540,7 @@ export function respondToUtterance(
     const pills = markPill(state.pills, target.id, "taken", now);
     return {
       state: {
-        ...state,
-        pills,
+        ...commitPills(state, pills),
         log: [logEntry(`Parent confirmed: ${SLOT_META[target.slot].label} ${STRIP_LABEL[target.strip]} Taken via Voice`, "voice", now), ...state.log],
       },
       reply: replyTaken(target, nextDuePill(pills), lang),
@@ -499,8 +575,7 @@ export function markFromCaregiver(
   const what =
     status === "pending" ? "back to pending" : `as ${status === "taken" ? "Taken" : "Missed"}`;
   return {
-    ...state,
-    pills: markPill(state.pills, id, status, now),
+    ...commitPills(state, markPill(state.pills, id, status, now)),
     log: [
       logEntry(`Caregiver marked ${SLOT_META[pill.slot].label} ${STRIP_LABEL[pill.strip]} (${pill.name}) ${what}`, "manual", now),
       ...state.log,
@@ -528,7 +603,311 @@ export function buildFamilyUpdate(state: NalamState, now: Date): string {
   }
   const taken = state.pills.filter((p) => p.status === "taken").length;
   lines.push("", `${taken} of ${state.pills.length} medicines taken today.`);
+  const low = lowStock(state);
+  if (low.length) lines.push(`🛒 Refill soon: ${low.map((l) => `${l.name} (${l.left} left)`).join(", ")}`);
   const lastVoice = state.log.find((l) => l.via === "voice");
   if (lastVoice) lines.push(`Last check-in: ${formatTime(lastVoice.at)} — ${lastVoice.text}`);
   return lines.join("\n");
+}
+
+// ---------- Stock (tablets left at home) ----------
+
+export const LOW_STOCK_AT = 5;
+
+export function stockKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/** Replace the pill list and adjust tablets-left for any pill that became (or stopped being) taken. */
+export function commitPills(state: NalamState, pills: Pill[]): NalamState {
+  const stock = { ...state.stock };
+  for (const next of pills) {
+    const prev = state.pills.find((p) => p.id === next.id);
+    if (!prev) continue;
+    const key = stockKey(next.name);
+    if (stock[key] === undefined) continue;
+    if (prev.status !== "taken" && next.status === "taken") stock[key] = Math.max(0, (stock[key] ?? 0) - 1);
+    if (prev.status === "taken" && next.status !== "taken") stock[key] = (stock[key] ?? 0) + 1;
+  }
+  return { ...state, pills, stock };
+}
+
+export function dosesPerDay(state: NalamState, name: string): number {
+  return state.pills.filter((p) => stockKey(p.name) === stockKey(name)).length || 1;
+}
+
+export interface StockInfo {
+  name: string;
+  left: number;
+  daysLeft: number;
+  low: boolean;
+}
+
+export function stockList(state: NalamState): StockInfo[] {
+  const seen = new Set<string>();
+  const out: StockInfo[] = [];
+  for (const p of state.pills) {
+    const key = stockKey(p.name);
+    if (seen.has(key) || state.stock[key] === undefined) continue;
+    seen.add(key);
+    const left = state.stock[key] ?? 0;
+    out.push({ name: p.name, left, daysLeft: Math.floor(left / dosesPerDay(state, p.name)), low: left <= LOW_STOCK_AT });
+  }
+  return out;
+}
+
+export function lowStock(state: NalamState): StockInfo[] {
+  return stockList(state).filter((s) => s.low);
+}
+
+export function setStock(state: NalamState, name: string, left: number, now: Date): NalamState {
+  const n = Math.max(0, Math.round(left));
+  return {
+    ...state,
+    stock: { ...state.stock, [stockKey(name)]: n },
+    log: [logEntry(`Stock updated: ${name} — ${n} tablets at home`, "manual", now), ...state.log],
+  };
+}
+
+// ---------- Prescription scan (AI reads the photo, these rules turn it into pill cards) ----------
+
+export interface ExtractedMedicine {
+  name: string;
+  dose: string | null;
+  morning: boolean;
+  afternoon: boolean;
+  night: boolean;
+  beforeFood: boolean;
+  durationDays: number | null;
+  quantity: number | null;
+  instructions: string | null;
+}
+
+/** "1-0-1" style doctor shorthand → which parts of the day. */
+export function slotsOf(m: Pick<ExtractedMedicine, "morning" | "afternoon" | "night">): TimeSlot[] {
+  const s = SLOTS.filter((slot) => m[slot]);
+  return s.length ? s : ["morning"];
+}
+
+export function pillsFromExtraction(
+  meds: ExtractedMedicine[],
+  now: Date,
+  stripOffset = 0,
+): { pills: Pill[]; stock: Record<string, number> } {
+  const pills: Pill[] = [];
+  const stock: Record<string, number> = {};
+  meds
+    .filter((m) => m.name.trim())
+    .forEach((m, i) => {
+      const slots = slotsOf(m);
+      const days = m.durationDays && m.durationDays > 0 ? Math.round(m.durationDays) : undefined;
+      const strip = STRIP_CYCLE[(stripOffset + i) % STRIP_CYCLE.length] ?? "blue";
+      const name = titleCase(m.name.trim());
+      for (const slot of slots) {
+        pills.push({
+          id: makeId(),
+          name,
+          dose: (m.dose ?? "").replace(/\s+/g, "").toLowerCase(),
+          slot,
+          meal: m.beforeFood ? "before" : "after",
+          strip,
+          status: "upcoming",
+          endsOn: days ? dayKey(addDays(now, days - 1)) : undefined,
+          note: m.instructions?.trim() || undefined,
+        });
+      }
+      const qty = m.quantity && m.quantity > 0 ? Math.round(m.quantity) : days ? days * slots.length : undefined;
+      if (qty !== undefined) stock[stockKey(name)] = qty;
+    });
+  return { pills, stock };
+}
+
+export function addMedicines(
+  state: NalamState,
+  pills: Pill[],
+  stock: Record<string, number>,
+  now: Date,
+  mode: "add" | "replace",
+): NalamState {
+  const base = mode === "replace" ? [] : state.pills;
+  const names = [...new Set(pills.map((p) => p.name))];
+  return {
+    ...state,
+    pills: normalizeStatuses([...base, ...pills]),
+    stock: { ...(mode === "replace" ? {} : state.stock), ...stock },
+    log: [
+      logEntry(
+        `${mode === "replace" ? "New schedule from prescription" : "Added from prescription"}: ${names.join(", ")}`,
+        "system",
+        now,
+      ),
+      ...state.log,
+    ],
+  };
+}
+
+// ---------- Reminders ----------
+
+/** How long after the reminder time we still pop it up (so opening the app late doesn't replay old alarms). */
+export const REMINDER_WINDOW_MIN = 180;
+export const SNOOZE_MIN = 10;
+
+export function reminderAt(slot: TimeSlot, times: ReminderTimes, now: Date): Date {
+  const [h, m] = (times[slot] ?? DEFAULT_REMINDER_TIMES[slot]).split(":").map(Number);
+  const d = new Date(now);
+  d.setHours(h ?? 8, m ?? 0, 0, 0);
+  return d;
+}
+
+export function pendingInSlot(state: NalamState, slot: TimeSlot): Pill[] {
+  return state.pills.filter((p) => p.slot === slot && (p.status === "due" || p.status === "upcoming"));
+}
+
+/** The part of the day whose reminder should be showing right now, if any. */
+export function slotNeedingReminder(state: NalamState, now: Date): TimeSlot | undefined {
+  const t = now.getTime();
+  return SLOTS.find((slot) => {
+    if (pendingInSlot(state, slot).length === 0) return false;
+    const rec = state.reminders[slot];
+    if (rec?.snoozeUntil) return t >= rec.snoozeUntil;
+    if (rec?.shownAt) return false;
+    const at = reminderAt(slot, state.reminderTimes, now).getTime();
+    return t >= at && t < at + REMINDER_WINDOW_MIN * 60_000;
+  });
+}
+
+export function snoozeReminder(state: NalamState, slot: TimeSlot, now: Date): NalamState {
+  return {
+    ...state,
+    reminders: { ...state.reminders, [slot]: { shownAt: now.getTime(), snoozeUntil: now.getTime() + SNOOZE_MIN * 60_000 } },
+    log: [logEntry(`${SLOT_META[slot].label} reminder snoozed for ${SNOOZE_MIN} minutes`, "reminder", now), ...state.log],
+  };
+}
+
+export function dismissReminder(state: NalamState, slot: TimeSlot, now: Date): NalamState {
+  return { ...state, reminders: { ...state.reminders, [slot]: { shownAt: now.getTime() } } };
+}
+
+/** Parent taps "I took them" on a reminder: every pending pill in that part of the day is marked taken. */
+export function confirmSlotTaken(state: NalamState, slot: TimeSlot, now: Date): NalamState {
+  const pending = pendingInSlot(state, slot);
+  let pills = state.pills;
+  for (const p of pending) pills = markPill(pills, p.id, "taken", now);
+  const strips = [...new Set(pending.map((p) => STRIP_LABEL[p.strip]))].join(" + ");
+  return {
+    ...commitPills(state, pills),
+    reminders: { ...state.reminders, [slot]: { shownAt: now.getTime() } },
+    log: [logEntry(`Parent confirmed from reminder: ${SLOT_META[slot].label} ${strips} Taken`, "reminder", now), ...state.log],
+  };
+}
+
+export function setReminderTime(state: NalamState, slot: TimeSlot, hhmm: string): NalamState {
+  if (!/^\d{2}:\d{2}$/.test(hhmm)) return state;
+  const { [slot]: _drop, ...rest } = state.reminders;
+  return { ...state, reminderTimes: { ...state.reminderTimes, [slot]: hhmm }, reminders: rest };
+}
+
+export function formatHHMM(hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  const d = new Date(2000, 0, 1, h ?? 0, m ?? 0);
+  return format(d, "h:mm a");
+}
+
+export function replyReminder(slot: TimeSlot, pills: Pill[], lang: Lang): string {
+  const first = pills[0];
+  if (!first) return replyAllDone(lang);
+  const strips = [...new Set(pills.map((p) => STRIP_LABEL[p.strip]))].join(lang === "en" ? " and " : ", ");
+  const s = SLOT_META[slot];
+  if (lang === "ta") return `Vanakkam! Ippo unga ${s.ta} maathirai time. ${mealTa(first)}, ${strips} podunga.`;
+  if (lang === "hi") return `Namaste! Abhi aapki ${s.hi} ki dawai ka samay hai. ${mealHi(first)} ${strips} le lijiye.`;
+  return `Hello! It's time for your ${s.label.toLowerCase()} medicine. ${mealPhrase(first)}, please take the ${strips}.`;
+}
+
+// ---------- Phone calendar alarms (.ics) ----------
+
+function icsDate(d: Date): string {
+  return format(d, "yyyyMMdd'T'HHmmss");
+}
+
+function icsEscape(s: string): string {
+  return s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+}
+
+/** A calendar file with one daily repeating alarm per part of the day — works even when the app is closed. */
+export function buildCalendarFile(state: NalamState, now: Date): string {
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Nalam Voice//Medicine Reminders//EN", "CALSCALE:GREGORIAN"];
+  for (const slot of SLOTS) {
+    const pills = state.pills.filter((p) => p.slot === slot);
+    if (!pills.length) continue;
+    const start = reminderAt(slot, state.reminderTimes, now);
+    const meds = pills.map((p) => `${p.name}${p.dose ? ` ${p.dose}` : ""} (${STRIP_LABEL[p.strip]})`).join(", ");
+    const ends = pills.every((p) => p.endsOn) ? pills.map((p) => p.endsOn!).sort().at(-1) : undefined;
+    const rrule = ends ? `RRULE:FREQ=DAILY;UNTIL=${ends.replace(/-/g, "")}T235959` : "RRULE:FREQ=DAILY";
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:nalam-${slot}-${dayKey(now)}@nalamvoice`,
+      `DTSTAMP:${icsDate(now)}`,
+      `DTSTART:${icsDate(start)}`,
+      "DURATION:PT15M",
+      rrule,
+      `SUMMARY:${icsEscape(`💊 ${SLOT_META[slot].label} medicines — ${mealPhrase(pills[0]!)}`)}`,
+      `DESCRIPTION:${icsEscape(meds)}`,
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      `DESCRIPTION:${icsEscape(`Time for ${meds}`)}`,
+      "TRIGGER:PT0M",
+      "END:VALARM",
+      "END:VEVENT",
+    );
+  }
+  lines.push("END:VCALENDAR");
+  return lines.join("\r\n");
+}
+
+// ---------- Weekly progress ----------
+
+export interface WeekDay extends DaySummary {
+  label: string;
+  isToday: boolean;
+}
+
+export function weekSummary(state: NalamState, now: Date): WeekDay[] {
+  const out: WeekDay[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = addDays(now, -i);
+    const key = dayKey(d);
+    if (i === 0) {
+      out.push({
+        day: key,
+        label: format(d, "EEE"),
+        isToday: true,
+        taken: state.pills.filter((p) => p.status === "taken").length,
+        total: state.pills.length,
+      });
+      continue;
+    }
+    const h = state.history.find((x) => x.day === key);
+    out.push({ day: key, label: format(d, "EEE"), isToday: false, taken: h?.taken ?? 0, total: h?.total ?? 0 });
+  }
+  return out;
+}
+
+/** Percentage of scheduled doses taken over the days that had any. */
+export function adherencePercent(week: WeekDay[]): number {
+  const total = week.reduce((a, d) => a + d.total, 0);
+  if (!total) return 0;
+  return Math.round((week.reduce((a, d) => a + d.taken, 0) / total) * 100);
+}
+
+/** Days in a row with every medicine taken, counting back from yesterday (today counts once complete). */
+export function streakDays(week: WeekDay[]): number {
+  let n = 0;
+  const today = week.at(-1);
+  if (today && today.total > 0 && today.taken === today.total) n++;
+  for (let i = week.length - 2; i >= 0; i--) {
+    const d = week[i]!;
+    if (d.total > 0 && d.taken === d.total) n++;
+    else break;
+  }
+  return n;
 }
