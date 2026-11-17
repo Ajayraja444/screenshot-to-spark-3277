@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- Medicine schedule, voice intents and replies live as pure functions in `src/lib/nalam.ts` (tested in `src/lib/nalam.test.ts`); UI components only call them — keeps the rules testable without a browser.
+- Today's schedule and family log are stored in the browser (localStorage) and loaded after hydration — there is no backend yet, and SSR must not read browser storage.
+- Voice uses the browser Web Speech API (`src/hooks/use-speech.ts`), with tap-able sample phrases as the fallback when recognition is unsupported.
