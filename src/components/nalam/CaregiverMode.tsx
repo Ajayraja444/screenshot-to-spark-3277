@@ -1,31 +1,30 @@
-import { useState } from "react";
-import { Check, ClipboardCopy, Mic, Sparkles, Square, X } from "lucide-react";
+import { ClipboardCopy, Check, X } from "lucide-react";
+import { format, parseISO } from "date-fns";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
   SLOT_META,
   STRIP_LABEL,
-  applySchedule,
   buildFamilyUpdate,
   formatTime,
   markFromCaregiver,
   mealPhrase,
-  parsePrescription,
   plainLabel,
   type LogEntry,
   type NalamState,
   type Pill,
+  type TimeSlot,
 } from "@/lib/nalam";
-import { useSpeech } from "@/hooks/use-speech";
 import { STATUS_INK, STATUS_TINT, StatusBadge, StripVisual } from "./pill-visuals";
-
-const EXAMPLE =
-  "Metformin 500mg morning after breakfast, Dolo 650mg afternoon after lunch, Amlodipine 5mg night after dinner";
+import { ScanPrescription } from "./ScanPrescription";
+import { ReminderCard, StatsStrip, StockCard, WeeklyProgress } from "./CareCards";
 
 interface Props {
   state: NalamState;
   setState: (s: NalamState) => void;
   onReset: () => void;
+  onTestReminder: (slot: TimeSlot) => void;
+  now: Date;
 }
 
 async function copyText(text: string) {
@@ -43,40 +42,8 @@ async function copyText(text: string) {
   }
 }
 
-export function CaregiverMode({ state, setState, onReset }: Props) {
-  const [text, setText] = useState("");
-  const speech = useSpeech();
+export function CaregiverMode({ state, setState, onReset, onTestReminder, now }: Props) {
   const taken = state.pills.filter((p) => p.status === "taken").length;
-
-  const createSchedule = () => {
-    const pills = parsePrescription(text);
-    if (pills.length === 0) {
-      toast.error("I couldn't find any medicines", {
-        description: "Try something like “Metformin 500mg morning after breakfast”.",
-      });
-      return;
-    }
-    setState(applySchedule(state, pills, new Date()));
-    setText("");
-    toast.success(`Today's schedule is ready — ${pills.length} medicine${pills.length === 1 ? "" : "s"}`);
-  };
-
-  const dictate = () => {
-    if (speech.state === "listening") {
-      speech.stop();
-      return;
-    }
-    if (!speech.canListen) {
-      toast("Voice typing isn't available in this browser", { description: "Please type or paste instead." });
-      return;
-    }
-    speech.listen(
-      (t) => setText((prev) => (prev ? `${prev}, ${t}` : t)),
-      (code) => {
-        if (code !== "no-speech") toast.error("Couldn't hear that — please try again.");
-      },
-    );
-  };
 
   const copyUpdate = async () => {
     const ok = await copyText(buildFamilyUpdate(state, new Date()));
@@ -85,93 +52,69 @@ export function CaregiverMode({ state, setState, onReset }: Props) {
   };
 
   return (
-    <div className="flex flex-col gap-5 pb-10">
-      <section className="animate-rise rounded-3xl border border-border bg-card p-5 shadow-card">
-        <h2 className="text-xl font-bold">Quick-Add Prescription</h2>
-        <p className="mt-1 text-base text-muted-foreground">
-          Paste or speak the doctor's instructions. We'll build today's pill cards.
-        </p>
-        <div className="relative mt-4">
-          <textarea
-            value={speech.state === "listening" && speech.interim ? `${text}${text ? ", " : ""}${speech.interim}` : text}
-            onChange={(e) => setText(e.target.value)}
-            rows={4}
-            placeholder={EXAMPLE}
-            className="w-full resize-none rounded-2xl border border-input bg-background px-4 py-3 pr-16 text-lg leading-relaxed placeholder:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-          <button
-            onClick={dictate}
-            aria-label={speech.state === "listening" ? "Stop dictation" : "Dictate instructions"}
-            className={cn(
-              "absolute right-3 top-3 flex size-11 items-center justify-center rounded-full transition-colors",
-              speech.state === "listening"
-                ? "bg-missed text-status-on"
-                : "bg-primary-soft text-primary hover:bg-primary hover:text-primary-foreground",
+    <div className="flex flex-col gap-5 pb-10 lg:gap-6">
+      <StatsStrip state={state} now={now} />
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-6">
+        <div className="flex min-w-0 flex-col gap-5 lg:gap-6">
+          <ScanPrescription state={state} setState={setState} />
+
+          <section>
+            <div className="mb-3 flex items-end justify-between">
+              <h2 className="text-xl font-bold">Today's Pill Checklist</h2>
+              <span className="text-base font-semibold text-muted-foreground">
+                {taken} of {state.pills.length} taken
+              </span>
+            </div>
+            {state.pills.length === 0 ? (
+              <p className="rounded-3xl border border-dashed border-border p-6 text-center text-base text-muted-foreground">
+                No medicines yet — scan a prescription above.
+              </p>
+            ) : (
+              <ul className="grid gap-3 xl:grid-cols-2">
+                {state.pills.map((p) => (
+                  <PillRow
+                    key={p.id}
+                    pill={p}
+                    onMark={(status) => setState(markFromCaregiver(state, p.id, status, new Date()))}
+                  />
+                ))}
+              </ul>
             )}
-          >
-            {speech.state === "listening" ? <Square className="size-4 fill-current" /> : <Mic className="size-5" />}
-          </button>
+          </section>
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button
-            onClick={createSchedule}
-            disabled={!text.trim()}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-primary px-6 py-3.5 font-display text-lg font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-deep disabled:opacity-40"
-          >
-            <Sparkles className="size-5" aria-hidden />
-            Create Daily Schedule
-          </button>
-          <button
-            onClick={() => setText(EXAMPLE)}
-            className="text-base font-semibold text-primary underline-offset-4 hover:underline"
-          >
-            Use example
-          </button>
-        </div>
-      </section>
 
-      <section>
-        <div className="mb-3 flex items-end justify-between">
-          <h2 className="text-xl font-bold">Today's Pill Checklist</h2>
-          <span className="text-base font-semibold text-muted-foreground">
-            {taken} of {state.pills.length} taken
-          </span>
-        </div>
-        <ul className="flex flex-col gap-3">
-          {state.pills.map((p) => (
-            <PillRow
-              key={p.id}
-              pill={p}
-              onMark={(status) => setState(markFromCaregiver(state, p.id, status, new Date()))}
-            />
-          ))}
-        </ul>
-      </section>
+        <div className="flex min-w-0 flex-col gap-5 lg:gap-6">
+          <WeeklyProgress state={state} now={now} />
+          <ReminderCard state={state} setState={setState} onTest={onTestReminder} />
+          <StockCard state={state} setState={setState} />
 
-      <section className="rounded-3xl border border-border bg-card p-5 shadow-card">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-bold">Family Peace-of-Mind Log</h2>
-            <p className="text-sm text-muted-foreground">Every voice check-in, as it happens.</p>
-          </div>
-          <span className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-taken-ink">
-            <span className="size-2 rounded-full bg-taken animate-pulse" aria-hidden /> Live
-          </span>
+          <section className="rounded-3xl border border-border bg-card p-5 shadow-card">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold">Family Peace-of-Mind Log</h2>
+                <p className="text-sm text-muted-foreground">Every check-in, as it happens.</p>
+              </div>
+              <span className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-taken-ink">
+                <span className="size-2 rounded-full bg-taken animate-pulse" aria-hidden /> Live
+              </span>
+            </div>
+            <ol className="mt-4 max-h-80 space-y-3 overflow-y-auto pr-1" aria-live="polite">
+              {state.log.length === 0 && <li className="text-base text-muted-foreground">No check-ins yet today.</li>}
+              {state.log.slice(0, 30).map((l) => (
+                <LogRow key={l.id} entry={l} />
+              ))}
+            </ol>
+            <button
+              onClick={copyUpdate}
+              className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full border-2 border-primary px-6 py-3 font-display text-lg font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
+            >
+              <ClipboardCopy className="size-5" aria-hidden />
+              Copy Family Update
+            </button>
+          </section>
         </div>
-        <ol className="mt-4 space-y-3" aria-live="polite">
-          {state.log.length === 0 && <li className="text-base text-muted-foreground">No check-ins yet today.</li>}
-          {state.log.slice(0, 30).map((l) => (
-            <LogRow key={l.id} entry={l} />
-          ))}
-        </ol>
-        <button
-          onClick={copyUpdate}
-          className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full border-2 border-primary px-6 py-3 font-display text-lg font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
-        >
-          <ClipboardCopy className="size-5" aria-hidden />
-          Copy Family Update
-        </button>
-      </section>
+      </div>
 
       <button
         onClick={() => {
@@ -209,6 +152,13 @@ function PillRow({ pill, onMark }: { pill: Pill; onMark: (s: "taken" | "missed" 
               <span className="text-taken-ink"> · at {formatTime(pill.takenAt)}</span>
             )}
           </p>
+          {(pill.endsOn || pill.note) && (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {pill.endsOn && <>Course ends {format(parseISO(pill.endsOn), "d MMM")}</>}
+              {pill.endsOn && pill.note && " · "}
+              {pill.note}
+            </p>
+          )}
         </div>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
@@ -242,7 +192,7 @@ function PillRow({ pill, onMark }: { pill: Pill; onMark: (s: "taken" | "missed" 
 }
 
 function LogRow({ entry }: { entry: LogEntry }) {
-  const dot = { voice: "bg-primary", manual: "bg-due", system: "bg-upcoming" }[entry.via];
+  const dot = { voice: "bg-primary", manual: "bg-due", system: "bg-upcoming", reminder: "bg-taken" }[entry.via];
   return (
     <li className="flex gap-3 animate-rise">
       <span className={cn("mt-2 size-2.5 shrink-0 rounded-full", dot)} aria-hidden />

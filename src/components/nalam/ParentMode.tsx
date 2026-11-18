@@ -15,15 +15,17 @@ import {
 import { PARENT_COPY } from "@/lib/nalam-copy";
 import { useSpeech, type VoiceState } from "@/hooks/use-speech";
 import { STATUS_TINT, StatusBadge, StripVisual } from "./pill-visuals";
+import { DayTimeline } from "./DayTimeline";
 
 interface Props {
   state: NalamState;
   getState: () => NalamState | null;
   setState: (s: NalamState) => void;
   lang: Lang;
+  now: Date;
 }
 
-export function ParentMode({ state, getState, setState, lang }: Props) {
+export function ParentMode({ state, getState, setState, lang, now }: Props) {
   const copy = PARENT_COPY[lang];
   const speech = useSpeech();
   const [heard, setHeard] = useState("");
@@ -66,9 +68,16 @@ export function ParentMode({ state, getState, setState, lang }: Props) {
   const showReply = Boolean(reply) && speech.state !== "listening";
 
   return (
-    <div className="flex flex-1 flex-col gap-3 pb-4">
+    <div className="flex flex-1 flex-col gap-3 pb-4 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-6 lg:pb-8">
+      <div className="flex flex-col gap-3 lg:gap-4">
+      <div className="hidden md:block">
+        <DayTimeline state={state} now={now} />
+      </div>
       <NextMedicineCard state={state} lang={lang} />
 
+      <p className="hidden font-display text-sm font-semibold uppercase tracking-wider text-muted-foreground lg:block">
+        {copy.trySaying}
+      </p>
       <section aria-label={copy.trySaying} className="flex flex-wrap gap-2">
         {copy.chips.map((c) => (
           <button
@@ -77,12 +86,13 @@ export function ParentMode({ state, getState, setState, lang }: Props) {
               speech.stop();
               handleUtterance(c);
             }}
-            className="rounded-full border border-border bg-card px-3.5 py-2 text-left text-[0.95rem] font-semibold text-foreground shadow-soft transition-colors hover:border-primary hover:bg-primary-soft active:scale-[0.98]"
+            className="rounded-full border border-border bg-card px-3.5 py-2 text-left text-[0.95rem] lg:px-4 lg:py-2.5 lg:text-base font-semibold text-foreground shadow-soft transition-colors hover:border-primary hover:bg-primary-soft active:scale-[0.98]"
           >
             “{c}”
           </button>
         ))}
       </section>
+      </div>
 
       <MicButton
         voice={speech.state}
@@ -190,7 +200,7 @@ function MicButton({
     <button
       onClick={onClick}
       aria-label={active ? "Stop" : label}
-      className="relative flex min-h-[42dvh] flex-1 flex-col items-center justify-center gap-5 overflow-hidden rounded-[2.5rem] bg-primary px-6 py-6 text-primary-foreground shadow-mic transition-transform active:scale-[0.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
+      className="relative flex min-h-[42dvh] flex-1 flex-col lg:sticky lg:top-28 lg:h-[calc(100dvh-9rem)] lg:min-h-[520px] items-center justify-center gap-5 overflow-hidden rounded-[2.5rem] bg-primary px-6 py-6 text-primary-foreground shadow-mic transition-transform active:scale-[0.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
     >
       {subtitle && <div className="w-full">{subtitle}</div>}
       <span className={cn("relative flex items-center justify-center", compact ? "size-24" : "size-32")}>
