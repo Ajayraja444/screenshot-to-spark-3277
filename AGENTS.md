@@ -34,3 +34,5 @@ use the editor.
 - Medicine schedule, voice intents and replies live as pure functions in `src/lib/nalam.ts` (tested in `src/lib/nalam.test.ts`); UI components only call them — keeps the rules testable without a browser.
 - Today's schedule and family log are stored in the browser (localStorage) and loaded after hydration — there is no backend yet, and SSR must not read browser storage.
 - Voice uses the browser Web Speech API (`src/hooks/use-speech.ts`), with tap-able sample phrases as the fallback when recognition is unsupported.
+- Prescription reading runs server-side: `src/lib/prescription.functions.ts` (server function) lazily imports `src/lib/prescription.server.ts` (Lovable AI Gateway, structured output); the AI only extracts a medicine list and pure rules in `nalam.ts` turn it into pill cards — keeps the key off the browser and the scheduling testable.
+- Reminders are in-app only (checked on a timer while the page is open, plus browser notifications); closed-app alarms come from the downloadable calendar file — there is no push/service-worker backend.

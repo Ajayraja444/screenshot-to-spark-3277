@@ -71,7 +71,7 @@ export function CaregiverMode({ state, setState, onReset, onTestReminder, now }:
                 No medicines yet — scan a prescription above.
               </p>
             ) : (
-              <ul className="grid gap-3 xl:grid-cols-2">
+              <ul className="grid gap-3">
                 {state.pills.map((p) => (
                   <PillRow
                     key={p.id}

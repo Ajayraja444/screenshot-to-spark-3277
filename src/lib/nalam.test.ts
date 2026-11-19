@@ -77,3 +77,117 @@ describe("Nalam Voice rules", () => {
     expect(pills.map((p) => p.status)).toEqual(["due", "upcoming", "upcoming"]);
   });
 });
+
+import {
+  addMedicines,
+  buildCalendarFile,
+  confirmSlotTaken,
+  hydrateState,
+  pillsFromExtraction,
+  rollOverDay,
+  slotNeedingReminder,
+  snoozeReminder,
+  stockList,
+  streakDays,
+  weekSummary,
+} from "./nalam";
+
+const med = (o: Partial<import("./nalam").ExtractedMedicine>) => ({
+  name: "Metformin",
+  dose: "500mg",
+  morning: false,
+  afternoon: false,
+  night: false,
+  beforeFood: false,
+  durationDays: null,
+  quantity: null,
+  instructions: null,
+  ...o,
+});
+
+describe("Prescription scan → pill cards", () => {
+  it("1-0-1 for 30 days makes a morning and a night card, 60 tablets, course ends on day 30", () => {
+    const { pills, stock } = pillsFromExtraction([med({ morning: true, night: true, durationDays: 30 })], lunchtime);
+    expect(pills.map((p) => p.slot)).toEqual(["morning", "night"]);
+    expect(stock["metformin"]).toBe(60);
+    expect(pills[0]?.endsOn).toBe("2026-12-16");
+  });
+
+  it("'10 tabs' quantity wins over duration and before-food is kept", () => {
+    const { pills, stock } = pillsFromExtraction([med({ name: "dolo", afternoon: true, beforeFood: true, quantity: 10, durationDays: 5 })], lunchtime);
+    expect(pills[0]?.name).toBe("Dolo");
+    expect(pills[0]?.meal).toBe("before");
+    expect(stock["dolo"]).toBe(10);
+  });
+
+  it("adding keeps existing medicines; replacing clears them", () => {
+    const { pills, stock } = pillsFromExtraction([med({ name: "Telma", morning: true })], lunchtime);
+    expect(addMedicines(seed(), pills, stock, lunchtime, "add").pills).toHaveLength(4);
+    expect(addMedicines(seed(), pills, stock, lunchtime, "replace").pills.map((p) => p.name)).toEqual(["Telma"]);
+  });
+
+  it("a finished course drops off the next day", () => {
+    const { pills } = pillsFromExtraction([med({ name: "Pantop", morning: true, durationDays: 1 })], lunchtime);
+    const s = addMedicines(seed(), pills, {}, lunchtime, "add");
+    const tomorrow = rollOverDay(s, new Date(2026, 10, 18, 8));
+    expect(tomorrow.pills.some((p) => p.name === "Pantop")).toBe(false);
+    expect(tomorrow.history[0]).toEqual({ day: "2026-11-17", taken: 1, total: 4 });
+  });
+});
+
+describe("Reminders", () => {
+  it("afternoon reminder fires at 1:30 PM, not before, and not 3+ hours later", () => {
+    const s = seed();
+    expect(slotNeedingReminder(s, new Date(2026, 10, 17, 13, 29))).toBeUndefined();
+    expect(slotNeedingReminder(s, new Date(2026, 10, 17, 13, 30))).toBe("afternoon");
+    expect(slotNeedingReminder(s, new Date(2026, 10, 17, 16, 31))).toBeUndefined();
+  });
+
+  it("snooze brings it back after 10 minutes", () => {
+    const at = new Date(2026, 10, 17, 13, 30);
+    const s = snoozeReminder(seed(), "afternoon", at);
+    expect(slotNeedingReminder(s, new Date(2026, 10, 17, 13, 39))).toBeUndefined();
+    expect(slotNeedingReminder(s, new Date(2026, 10, 17, 13, 40))).toBe("afternoon");
+  });
+
+  it("'I took them' marks the slot taken, logs it and uses one tablet from stock", () => {
+    const s = confirmSlotTaken(seed(), "afternoon", new Date(2026, 10, 17, 13, 32));
+    expect(s.pills.find((p) => p.name === "Dolo")?.status).toBe("taken");
+    expect(s.stock["dolo"]).toBe(3);
+    expect(s.log[0]?.text).toBe("Parent confirmed from reminder: Afternoon Blue Strip Taken");
+    expect(slotNeedingReminder(s, new Date(2026, 10, 17, 13, 45))).toBeUndefined();
+  });
+
+  it("calendar file has a daily alarm per part of the day", () => {
+    const ics = buildCalendarFile(seed(), lunchtime);
+    expect(ics.match(/BEGIN:VEVENT/g)).toHaveLength(3);
+    expect(ics).toContain("DTSTART:20261117T133000");
+    expect(ics).toContain("RRULE:FREQ=DAILY;UNTIL=20261119T235959");
+  });
+});
+
+describe("Stock and weekly progress", () => {
+  it("Dolo with 4 left is flagged for refill (5 or fewer)", () => {
+    expect(stockList(seed()).find((x) => x.name === "Dolo")?.low).toBe(true);
+    expect(stockList(seed()).find((x) => x.name === "Metformin")?.low).toBe(false);
+  });
+
+  it("un-ticking a taken pill puts the tablet back", () => {
+    const s = seed();
+    const met = s.pills.find((p) => p.name === "Metformin")!;
+    expect(markFromCaregiver(s, met.id, "pending", lunchtime).stock["metformin"]).toBe(25);
+  });
+
+  it("streak counts full days back from yesterday and stops at a missed dose", () => {
+    const week = weekSummary(seed(), lunchtime);
+    expect(week).toHaveLength(7);
+    expect(streakDays(week)).toBe(2); // yesterday 3/3, day before 3/3, then 2/3
+  });
+
+  it("old saved data without new fields still loads", () => {
+    const old = { day: "2026-11-17", pills: seed().pills, log: [] };
+    const s = hydrateState(old as never, lunchtime);
+    expect(s.reminderTimes.afternoon).toBe("13:30");
+    expect(s.history).toEqual([]);
+  });
+});

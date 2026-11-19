@@ -200,7 +200,7 @@ function MicButton({
     <button
       onClick={onClick}
       aria-label={active ? "Stop" : label}
-      className="relative flex min-h-[42dvh] flex-1 flex-col lg:sticky lg:top-28 lg:h-[calc(100dvh-9rem)] lg:min-h-[520px] items-center justify-center gap-5 overflow-hidden rounded-[2.5rem] bg-primary px-6 py-6 text-primary-foreground shadow-mic transition-transform active:scale-[0.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
+      className="relative flex min-h-[42dvh] flex-1 flex-col lg:sticky lg:top-28 lg:h-[calc(100dvh-9rem)] lg:max-h-[780px] lg:min-h-[520px] items-center justify-center gap-5 overflow-hidden rounded-[2.5rem] bg-primary px-6 py-6 text-primary-foreground shadow-mic transition-transform active:scale-[0.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
     >
       {subtitle && <div className="w-full">{subtitle}</div>}
       <span className={cn("relative flex items-center justify-center", compact ? "size-24" : "size-32")}>
