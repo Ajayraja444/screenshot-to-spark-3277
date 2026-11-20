@@ -1,4 +1,5 @@
 import { format } from "date-fns";
+import type { PushSlotPlan } from "./push-schedule";
 
 export type PillStatus = "taken" | "due" | "upcoming" | "missed";
 export type TimeSlot = "morning" | "afternoon" | "night";
@@ -52,10 +53,15 @@ export interface NalamState {
   reminders: Partial<Record<TimeSlot, ReminderRecord>>;
   /** Tablets left at home, keyed by lower-case medicine name. */
   stock: Record<string, number>;
+  /** Minutes after each reminder time a dose may still be taken; after that it is marked missed automatically. */
+  missAfterMin: number;
 }
 
 export const DEFAULT_REMINDER_TIMES: ReminderTimes = { morning: "08:30", afternoon: "13:30", night: "20:30" };
 export const SLOTS: TimeSlot[] = ["morning", "afternoon", "night"];
+/** Default time to take a dose after its reminder: 2 hours. */
+export const DEFAULT_MISS_AFTER_MIN = 120;
+export const MISS_AFTER_CHOICES = [60, 120, 180, 240] as const;
 
 export const LANGS: { id: Lang; label: string }[] = [
   { id: "en", label: "English" },
@@ -278,6 +284,7 @@ export function createSeed(now: Date): NalamState {
     reminderTimes: { ...DEFAULT_REMINDER_TIMES },
     reminders: {},
     stock: { metformin: 24, dolo: 4, amlodipine: 18 },
+    missAfterMin: DEFAULT_MISS_AFTER_MIN,
   };
 }
 
@@ -299,6 +306,8 @@ export function hydrateState(raw: Partial<NalamState>, now: Date): NalamState {
       reminderTimes: { ...DEFAULT_REMINDER_TIMES, ...(raw.reminderTimes ?? {}) },
       reminders: raw.reminders ?? {},
       stock: raw.stock ?? {},
+      missAfterMin:
+        typeof raw.missAfterMin === "number" && raw.missAfterMin > 0 ? raw.missAfterMin : DEFAULT_MISS_AFTER_MIN,
     },
     now,
   );
@@ -910,4 +919,123 @@ export function streakDays(week: WeekDay[]): number {
     else break;
   }
   return n;
+}
+
+// ---------- Time window to take each dose (auto-missed after it) ----------
+
+/** The moment a part-of-day's dose stops being "on time" and is marked missed. */
+export function missDeadline(slot: TimeSlot, state: Pick<NalamState, "reminderTimes" | "missAfterMin">, now: Date): Date {
+  return new Date(reminderAt(slot, state.reminderTimes, now).getTime() + state.missAfterMin * 60_000);
+}
+
+export function setMissAfter(state: NalamState, minutes: number, now: Date): NalamState {
+  const m = Math.max(15, Math.min(12 * 60, Math.round(minutes)));
+  if (m === state.missAfterMin) return state;
+  return {
+    ...state,
+    missAfterMin: m,
+    log: [logEntry(`Time to take each dose set to ${durationLabel(m)} — late doses are marked missed`, "manual", now), ...state.log],
+  };
+}
+
+/** Any pending dose whose time window has passed becomes Missed, with one log line per part of the day. */
+export function autoMarkMissed(state: NalamState, now: Date): NalamState {
+  const t = now.getTime();
+  let pills = state.pills;
+  const lines: LogEntry[] = [];
+  for (const slot of SLOTS) {
+    const pending = pills.filter((p) => p.slot === slot && (p.status === "due" || p.status === "upcoming"));
+    if (!pending.length) continue;
+    const deadline = missDeadline(slot, state, now);
+    if (t < deadline.getTime()) continue;
+    for (const p of pending) pills = markPill(pills, p.id, "missed", now);
+    const strips = [...new Set(pending.map((p) => STRIP_LABEL[p.strip]))].join(" + ");
+    lines.unshift(
+      logEntry(
+        `Auto-marked Missed: ${SLOT_META[slot].label} ${strips} — not taken by ${format(deadline, "h:mm a")}`,
+        "system",
+        now,
+      ),
+    );
+  }
+  if (!lines.length) return state;
+  return { ...commitPills(state, pills), log: [...lines, ...state.log] };
+}
+
+export function durationLabel(min: number): string {
+  if (min % 60 === 0) return `${min / 60} hour${min === 60 ? "" : "s"}`;
+  if (min > 60) return `${Math.floor(min / 60)} h ${min % 60} min`;
+  return `${min} min`;
+}
+
+export function addMinutesHHMM(hhmm: string, minutes: number): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  const total = ((((h ?? 0) * 60 + (m ?? 0) + minutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** "1:30 PM – 3:30 PM" */
+export function doseWindowText(state: Pick<NalamState, "reminderTimes" | "missAfterMin">, slot: TimeSlot): string {
+  const start = state.reminderTimes[slot];
+  return `${formatHHMM(start)} – ${formatHHMM(addMinutesHHMM(start, state.missAfterMin))}`;
+}
+
+export function takeWithinText(state: Pick<NalamState, "reminderTimes" | "missAfterMin">, slot: TimeSlot, lang: Lang): string {
+  const start = formatHHMM(state.reminderTimes[slot]);
+  const end = formatHHMM(addMinutesHHMM(state.reminderTimes[slot], state.missAfterMin));
+  if (lang === "ta") return `${start} – ${end} kulla podunga`;
+  if (lang === "hi") return `${start} se ${end} ke beech lijiye`;
+  return `Take between ${start} and ${end}`;
+}
+
+// ---------- Lock-screen alarms (sent from the server when the app is closed) ----------
+
+export interface PushSync {
+  plan: Partial<Record<TimeSlot, PushSlotPlan>>;
+  doneDay: string;
+  doneSlots: TimeSlot[];
+  missAfterMin: number;
+}
+
+const ALARM_COPY: Record<Lang, { title: (slot: string) => string; nudgeTitle: (slot: string) => string; nudgeBody: (end: string) => string }> = {
+  en: {
+    title: (s) => `💊 ${s} medicine time`,
+    nudgeTitle: (s) => `⏰ ${s} medicine not taken yet`,
+    nudgeBody: (end) => `Please take it before ${end}, or it will be marked missed.`,
+  },
+  ta: {
+    title: (s) => `💊 ${s} maathirai time`,
+    nudgeTitle: (s) => `⏰ ${s} maathirai innum podala`,
+    nudgeBody: (end) => `${end}-kulla podunga, illana missed nu mark aagidum.`,
+  },
+  hi: {
+    title: (s) => `💊 ${s} ki dawai ka samay`,
+    nudgeTitle: (s) => `⏰ ${s} ki dawai abhi tak nahi li`,
+    nudgeBody: (end) => `${end} se pehle le lijiye, warna missed mark ho jayegi.`,
+  },
+};
+
+/** What the server needs to ring the phone at each medicine time, in the parent's language. */
+export function buildPushSync(state: NalamState, lang: Lang): PushSync {
+  const plan: Partial<Record<TimeSlot, PushSlotPlan>> = {};
+  const doneSlots: TimeSlot[] = [];
+  const copy = ALARM_COPY[lang];
+  for (const slot of SLOTS) {
+    const pills = state.pills.filter((p) => p.slot === slot);
+    if (!pills.length) continue;
+    const label = lang === "en" ? SLOT_META[slot].label : titleCase(lang === "ta" ? SLOT_META[slot].ta : SLOT_META[slot].hi);
+    const time = state.reminderTimes[slot];
+    const end = formatHHMM(addMinutesHHMM(time, state.missAfterMin));
+    const until = pills.every((p) => p.endsOn) ? pills.map((p) => p.endsOn!).sort().at(-1) : undefined;
+    plan[slot] = {
+      time,
+      title: copy.title(label),
+      body: replyReminder(slot, pills, lang),
+      nudgeTitle: copy.nudgeTitle(label),
+      nudgeBody: copy.nudgeBody(end),
+      ...(until ? { until } : {}),
+    };
+    if (pendingInSlot(state, slot).length === 0) doneSlots.push(slot);
+  }
+  return { plan, doneDay: state.day, doneSlots, missAfterMin: state.missAfterMin };
 }

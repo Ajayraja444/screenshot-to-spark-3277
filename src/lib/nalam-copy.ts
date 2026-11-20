@@ -16,6 +16,7 @@ export const PARENT_COPY: Record<
     nalamSays: string;
     didntHear: string;
     micBlocked: string;
+    alarmPrompt: string;
   }
 > = {
   en: {
@@ -32,6 +33,7 @@ export const PARENT_COPY: Record<
     nalamSays: "Nalam Voice",
     didntHear: "Sorry, I didn't hear you. Please tap the button and speak again.",
     micBlocked: "Please allow the microphone so I can hear you.",
+    alarmPrompt: "Get a medicine alarm on this phone, even when the app is closed.",
   },
   ta: {
     nextMedicine: "Adutha maathirai",

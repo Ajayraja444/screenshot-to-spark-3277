@@ -6,10 +6,12 @@ import {
   SLOT_META,
   STRIP_LABEL,
   buildFamilyUpdate,
+  doseWindowText,
   formatTime,
   markFromCaregiver,
   mealPhrase,
   plainLabel,
+  type Lang,
   type LogEntry,
   type NalamState,
   type Pill,
@@ -18,6 +20,7 @@ import {
 import { STATUS_INK, STATUS_TINT, StatusBadge, StripVisual } from "./pill-visuals";
 import { ScanPrescription } from "./ScanPrescription";
 import { ReminderCard, StatsStrip, StockCard, WeeklyProgress } from "./CareCards";
+import type { Alarms } from "@/hooks/use-push";
 
 interface Props {
   state: NalamState;
@@ -25,6 +28,8 @@ interface Props {
   onReset: () => void;
   onTestReminder: (slot: TimeSlot) => void;
   now: Date;
+  lang: Lang;
+  alarms: Alarms;
 }
 
 async function copyText(text: string) {
@@ -42,7 +47,7 @@ async function copyText(text: string) {
   }
 }
 
-export function CaregiverMode({ state, setState, onReset, onTestReminder, now }: Props) {
+export function CaregiverMode({ state, setState, onReset, onTestReminder, now, lang, alarms }: Props) {
   const taken = state.pills.filter((p) => p.status === "taken").length;
 
   const copyUpdate = async () => {
@@ -76,6 +81,7 @@ export function CaregiverMode({ state, setState, onReset, onTestReminder, now }:
                   <PillRow
                     key={p.id}
                     pill={p}
+                    window={doseWindowText(state, p.slot)}
                     onMark={(status) => setState(markFromCaregiver(state, p.id, status, new Date()))}
                   />
                 ))}
@@ -86,7 +92,7 @@ export function CaregiverMode({ state, setState, onReset, onTestReminder, now }:
 
         <div className="flex min-w-0 flex-col gap-5 lg:gap-6">
           <WeeklyProgress state={state} now={now} />
-          <ReminderCard state={state} setState={setState} onTest={onTestReminder} />
+          <ReminderCard state={state} setState={setState} onTest={onTestReminder} lang={lang} alarms={alarms} />
           <StockCard state={state} setState={setState} />
 
           <section className="rounded-3xl border border-border bg-card p-5 shadow-card">
@@ -129,7 +135,15 @@ export function CaregiverMode({ state, setState, onReset, onTestReminder, now }:
   );
 }
 
-function PillRow({ pill, onMark }: { pill: Pill; onMark: (s: "taken" | "missed" | "pending") => void }) {
+function PillRow({
+  pill,
+  window,
+  onMark,
+}: {
+  pill: Pill;
+  window: string;
+  onMark: (s: "taken" | "missed" | "pending") => void;
+}) {
   const slot = SLOT_META[pill.slot];
   return (
     <li className={cn("rounded-3xl p-4 shadow-soft transition-colors", STATUS_TINT[pill.status])}>
@@ -152,13 +166,11 @@ function PillRow({ pill, onMark }: { pill: Pill; onMark: (s: "taken" | "missed" 
               <span className="text-taken-ink"> · at {formatTime(pill.takenAt)}</span>
             )}
           </p>
-          {(pill.endsOn || pill.note) && (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {pill.endsOn && <>Course ends {format(parseISO(pill.endsOn), "d MMM")}</>}
-              {pill.endsOn && pill.note && " · "}
-              {pill.note}
-            </p>
-          )}
+          <p className="mt-1 text-sm text-muted-foreground">
+            ⏳ Take {window}
+            {pill.endsOn && <> · Course ends {format(parseISO(pill.endsOn), "d MMM")}</>}
+            {pill.note && <> · {pill.note}</>}
+          </p>
         </div>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">

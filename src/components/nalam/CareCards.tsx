@@ -1,22 +1,29 @@
 import { useState, type ReactNode } from "react";
-import { BellRing, CalendarPlus, Flame, Minus, PackageOpen, Plus, TrendingUp } from "lucide-react";
+import { BellRing, CalendarPlus, Flame, Hourglass, Minus, PackageOpen, Plus, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
+  MISS_AFTER_CHOICES,
   SLOTS,
   SLOT_META,
+  addMinutesHHMM,
   adherencePercent,
+  durationLabel,
+  formatHHMM,
+  setMissAfter,
   buildCalendarFile,
   setReminderTime,
   setStock,
   stockList,
   streakDays,
   weekSummary,
+  type Lang,
   type NalamState,
   type TimeSlot,
 } from "@/lib/nalam";
 import { downloadText } from "@/lib/image-file";
-import { useNotificationPermission } from "@/hooks/use-reminders";
+import type { Alarms } from "@/hooks/use-push";
+import { AlarmControl } from "./AlarmControl";
 
 interface Props {
   state: NalamState;
@@ -99,16 +106,13 @@ export function WeeklyProgress({ state, now }: { state: NalamState; now: Date })
   );
 }
 
-export function ReminderCard({ state, setState, onTest }: Props & { onTest: (slot: TimeSlot) => void }) {
-  const { perm, request } = useNotificationPermission();
-
-  const enableAlerts = async () => {
-    const p = await request();
-    if (p === "granted") toast.success("Phone alerts are on", { description: "You'll get a pop-up even when the app is in the background." });
-    else if (p === "denied") toast.error("Alerts are blocked", { description: "Allow notifications for this site in your browser settings." });
-    else if (p === "unsupported") toast("This browser can't show alerts", { description: "Use “Add to phone calendar” instead." });
-  };
-
+export function ReminderCard({
+  state,
+  setState,
+  onTest,
+  lang,
+  alarms,
+}: Props & { onTest: (slot: TimeSlot) => void; lang: Lang; alarms: Alarms }) {
   const exportCalendar = () => {
     downloadText("nalam-medicine-reminders.ics", buildCalendarFile(state, new Date()), "text/calendar");
     toast.success("Calendar file downloaded", { description: "Open it to add daily medicine alarms to your phone." });
@@ -118,7 +122,11 @@ export function ReminderCard({ state, setState, onTest }: Props & { onTest: (slo
 
   return (
     <section className="rounded-3xl border border-border bg-card p-5 shadow-card">
-      <CardTitle icon={<BellRing className="size-5" aria-hidden />} title="Reminders" sub="A spoken pop-up at each medicine time" />
+      <CardTitle
+        icon={<BellRing className="size-5" aria-hidden />}
+        title="Medicine times & alarms"
+        sub="Set each session's time and how long a dose can be taken"
+      />
       <div className="mt-4 grid grid-cols-3 gap-2">
         {SLOTS.map((slot) => (
           <label key={slot} className="rounded-2xl bg-muted p-3 text-center">
@@ -128,34 +136,57 @@ export function ReminderCard({ state, setState, onTest }: Props & { onTest: (slo
             <span className="block font-display text-sm font-semibold">{SLOT_META[slot].label}</span>
             <input
               type="time"
+              step={300}
               value={state.reminderTimes[slot]}
               onChange={(e) => setState(setReminderTime(state, slot, e.target.value))}
-              aria-label={`${SLOT_META[slot].label} reminder time`}
+              aria-label={`${SLOT_META[slot].label} medicine time`}
               className="mt-1 w-full rounded-lg border border-input bg-card px-1 py-1 text-center text-base font-semibold"
             />
+            <span className="mt-1 block text-xs font-semibold text-muted-foreground">
+              until {formatHHMM(addMinutesHHMM(state.reminderTimes[slot], state.missAfterMin))}
+            </span>
           </label>
         ))}
       </div>
-      <div className="mt-4 grid gap-2 sm:grid-cols-2">
-        <button
-          onClick={() => void enableAlerts()}
-          disabled={perm === "granted"}
-          className={cn(
-            "inline-flex items-center justify-center gap-2 rounded-full px-4 py-3 font-display text-base font-semibold transition-colors",
-            perm === "granted" ? "bg-taken-soft text-taken-ink" : "bg-primary text-primary-foreground hover:bg-primary-deep",
-          )}
-        >
-          <BellRing className="size-5" aria-hidden /> {perm === "granted" ? "Phone alerts on" : "Turn on phone alerts"}
-        </button>
-        <button
-          onClick={exportCalendar}
-          className="inline-flex items-center justify-center gap-2 rounded-full border-2 border-primary/40 px-4 py-3 font-display text-base font-semibold text-primary hover:border-primary"
-        >
-          <CalendarPlus className="size-5" aria-hidden /> Add to phone calendar
-        </button>
+
+      <div className="mt-4 rounded-2xl border border-border p-3">
+        <p className="flex items-center gap-2 font-display text-base font-semibold">
+          <Hourglass className="size-4 text-primary" aria-hidden /> Time to take each dose
+        </p>
+        <div className="mt-2 grid grid-cols-4 gap-2" role="radiogroup" aria-label="Time to take each dose">
+          {MISS_AFTER_CHOICES.map((m) => (
+            <button
+              key={m}
+              role="radio"
+              aria-checked={state.missAfterMin === m}
+              onClick={() => setState(setMissAfter(state, m, new Date()))}
+              className={cn(
+                "rounded-full border-2 py-2 font-display text-base font-semibold transition-colors",
+                state.missAfterMin === m
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-card text-foreground hover:border-primary",
+              )}
+            >
+              {m / 60} hr{m === 60 ? "" : "s"}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Not taken within {durationLabel(state.missAfterMin)} of its time? It's marked <span className="font-semibold text-missed-ink">Missed</span> automatically and shows in the family log.
+        </p>
       </div>
+
+      <div className="mt-4">
+        <AlarmControl state={state} lang={lang} alarms={alarms} />
+      </div>
+      <button
+        onClick={exportCalendar}
+        className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-full border-2 border-primary/40 px-4 py-2.5 font-display text-base font-semibold text-primary hover:border-primary"
+      >
+        <CalendarPlus className="size-5" aria-hidden /> Also add to phone calendar
+      </button>
       <p className="mt-3 text-sm text-muted-foreground">
-        Pop-ups work while Nalam Voice is open on the phone. For alarms when it's closed, add them to the phone calendar.
+        Phone alarms ring at each time, and again halfway through the window if the dose is still not taken.
       </p>
       {firstSlot && (
         <button onClick={() => onTest(firstSlot)} className="mt-2 text-sm font-semibold text-primary underline-offset-4 hover:underline">

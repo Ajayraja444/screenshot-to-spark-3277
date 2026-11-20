@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createSeed, hydrateState, type NalamState } from "@/lib/nalam";
+import { autoMarkMissed, createSeed, hydrateState, type NalamState } from "@/lib/nalam";
 
 const STORE_KEY = "nalam-voice:day-v1";
 
@@ -13,7 +13,7 @@ export function useNalamStore() {
     let initial: NalamState;
     try {
       const raw = window.localStorage.getItem(STORE_KEY);
-      initial = raw ? hydrateState(JSON.parse(raw) as Partial<NalamState>, now) : createSeed(now);
+      initial = autoMarkMissed(raw ? hydrateState(JSON.parse(raw) as Partial<NalamState>, now) : createSeed(now), now);
     } catch {
       initial = createSeed(now);
     }

@@ -33,10 +33,10 @@ export function useNotificationPermission() {
   return { perm, request };
 }
 
-export function showSystemNotification(title: string, body: string) {
+export function showSystemNotification(title: string, body: string, tag = "nalam-reminder") {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   try {
-    const n = new Notification(title, { body, tag: "nalam-reminder", requireInteraction: true });
+    const n = new Notification(title, { body, tag, requireInteraction: true });
     n.onclick = () => {
       window.focus();
       n.close();

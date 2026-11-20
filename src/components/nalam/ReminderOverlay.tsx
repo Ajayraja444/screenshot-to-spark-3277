@@ -40,7 +40,7 @@ export function ReminderOverlay({ state, slot, lang, onTaken, onSnooze, onClose 
   const message = replyReminder(slot, pills, lang);
 
   useEffect(() => {
-    if (document.hidden) showSystemNotification(`💊 ${meta.label} medicine time`, message);
+    if (document.hidden) showSystemNotification(`💊 ${meta.label} medicine time`, message, `nalam-${slot}`);
     const t = window.setTimeout(() => speech.speak(message), 350);
     return () => {
       window.clearTimeout(t);

@@ -9,6 +9,7 @@ import {
   nextDuePill,
   plainLabel,
   respondToUtterance,
+  takeWithinText,
   type Lang,
   type NalamState,
 } from "@/lib/nalam";
@@ -16,6 +17,8 @@ import { PARENT_COPY } from "@/lib/nalam-copy";
 import { useSpeech, type VoiceState } from "@/hooks/use-speech";
 import { STATUS_TINT, StatusBadge, StripVisual } from "./pill-visuals";
 import { DayTimeline } from "./DayTimeline";
+import { AlarmControl } from "./AlarmControl";
+import type { Alarms } from "@/hooks/use-push";
 
 interface Props {
   state: NalamState;
@@ -23,9 +26,10 @@ interface Props {
   setState: (s: NalamState) => void;
   lang: Lang;
   now: Date;
+  alarms: Alarms;
 }
 
-export function ParentMode({ state, getState, setState, lang, now }: Props) {
+export function ParentMode({ state, getState, setState, lang, now, alarms }: Props) {
   const copy = PARENT_COPY[lang];
   const speech = useSpeech();
   const [heard, setHeard] = useState("");
@@ -74,6 +78,12 @@ export function ParentMode({ state, getState, setState, lang, now }: Props) {
         <DayTimeline state={state} now={now} />
       </div>
       <NextMedicineCard state={state} lang={lang} />
+      {(alarms.status === "off" || alarms.status === "busy") && (
+        <div className="rounded-3xl border border-border bg-card p-3 shadow-soft">
+          <p className="mb-2 px-1 text-base font-semibold text-foreground">🔔 {copy.alarmPrompt}</p>
+          <AlarmControl state={state} lang={lang} alarms={alarms} compact />
+        </div>
+      )}
 
       <p className="hidden font-display text-sm font-semibold uppercase tracking-wider text-muted-foreground lg:block">
         {copy.trySaying}
@@ -176,6 +186,9 @@ function NextMedicineCard({ state, lang }: { state: NalamState; lang: Lang }) {
           ({next.name}
           {next.dose ? ` ${next.dose}` : ""})
         </span>
+      </p>
+      <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-card/80 px-3 py-1.5 text-base font-semibold text-foreground">
+        ⏳ {takeWithinText(state, next.slot, lang)}
       </p>
     </section>
   );

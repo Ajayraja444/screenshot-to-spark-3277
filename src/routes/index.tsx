@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { AppHeader, type Mode } from "@/components/nalam/AppHeader";
@@ -7,7 +7,11 @@ import { CaregiverMode } from "@/components/nalam/CaregiverMode";
 import { ReminderOverlay } from "@/components/nalam/ReminderOverlay";
 import { useNalamStore, usePreference } from "@/hooks/use-nalam-store";
 import { useReminderClock } from "@/hooks/use-reminders";
+import { useAlarms } from "@/hooks/use-push";
 import {
+  SLOTS,
+  autoMarkMissed,
+  buildPushSync,
   confirmSlotTaken,
   dismissReminder,
   pendingInSlot,
@@ -48,6 +52,32 @@ function Index() {
   const { slot: dueSlot, now } = useReminderClock(state);
   const [previewSlot, setPreviewSlot] = useState<TimeSlot | null>(null);
   const activeSlot = previewSlot ?? dueSlot;
+  const alarms = useAlarms();
+
+  // Doses not taken within their time window become Missed automatically.
+  useEffect(() => {
+    const s = getState();
+    if (!s) return;
+    const next = autoMarkMissed(s, now);
+    if (next !== s) setState(next);
+  }, [now, state, getState, setState]);
+
+  // Keep the phone's lock-screen alarm schedule in step with today's medicines.
+  useEffect(() => {
+    if (state && alarms.status === "on") alarms.sync(buildPushSync(state, lang), lang);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, lang, alarms.status]);
+
+  // Tapping a lock-screen alarm opens the app on that reminder.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const slot = url.searchParams.get("remind") as TimeSlot | null;
+    if (slot && SLOTS.includes(slot)) setPreviewSlot(slot);
+    if (url.searchParams.has("remind")) {
+      url.searchParams.delete("remind");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+  }, []);
 
   const current = () => getState() ?? state;
   const closeReminder = (fn: (s: NalamState, slot: TimeSlot, now: Date) => NalamState) => {
@@ -65,9 +95,17 @@ function Index() {
           <div className="min-h-[42dvh] flex-1 animate-pulse rounded-[2.5rem] bg-primary-soft" />
         </div>
       ) : mode === "parent" ? (
-        <ParentMode state={state} getState={getState} setState={setState} lang={lang} now={now} />
+        <ParentMode state={state} getState={getState} setState={setState} lang={lang} now={now} alarms={alarms} />
       ) : (
-        <CaregiverMode state={state} setState={setState} onReset={reset} onTestReminder={setPreviewSlot} now={now} />
+        <CaregiverMode
+          state={state}
+          setState={setState}
+          onReset={reset}
+          onTestReminder={setPreviewSlot}
+          now={now}
+          lang={lang}
+          alarms={alarms}
+        />
       )}
       {state && activeSlot && pendingInSlot(state, activeSlot).length > 0 && (
         <ReminderOverlay
