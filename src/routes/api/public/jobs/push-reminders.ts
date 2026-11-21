@@ -15,7 +15,9 @@ export const Route = createFileRoute("/api/public/jobs/push-reminders")({
 
         const { data: devices, error } = await supabaseAdmin
           .from("push_devices")
-          .select("id, endpoint, p256dh, auth, timezone, plan, miss_after_min, done_day, done_slots, sent_day, sent_keys")
+          .select(
+            "id, endpoint, p256dh, auth, timezone, plan, miss_after_min, done_day, done_slots, sent_day, sent_keys",
+          )
           .limit(1000);
         if (error) {
           console.error("push-reminders: load failed", error);
@@ -54,7 +56,10 @@ export const Route = createFileRoute("/api/public/jobs/push-reminders")({
                 sent++;
               }
             }
-            await supabaseAdmin.from("push_devices").update({ sent_day: day, sent_keys: keys }).eq("id", d.id);
+            await supabaseAdmin
+              .from("push_devices")
+              .update({ sent_day: day, sent_keys: keys })
+              .eq("id", d.id);
           }),
         );
         return Response.json({ ok: true, devices: devices?.length ?? 0, sent });

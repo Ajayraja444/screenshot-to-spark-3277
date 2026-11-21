@@ -14,7 +14,9 @@ export async function vapidKeys() {
   if (cached) return cached;
   const seed = process.env["VAPID_SEED"];
   if (!seed) throw new Error("VAPID_SEED is not configured");
-  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`nalam-vapid:${seed}`)));
+  const d = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`nalam-vapid:${seed}`)),
+  );
   const pub = p256.getPublicKey(d, false);
   cached = { publicKey: b64url(pub), privateKey: b64url(d) };
   return cached;
@@ -34,7 +36,11 @@ export interface AlarmMessage {
 }
 
 /** Sends one lock-screen alarm. Returns the push service's HTTP status (404/410 = phone unsubscribed). */
-export async function sendAlarm(device: StoredDevice, msg: AlarmMessage, ttlSeconds = 30 * 60): Promise<number> {
+export async function sendAlarm(
+  device: StoredDevice,
+  msg: AlarmMessage,
+  ttlSeconds = 30 * 60,
+): Promise<number> {
   const keys = await vapidKeys();
   const subscription: PushSubscription = {
     endpoint: device.endpoint,
@@ -42,11 +48,23 @@ export async function sendAlarm(device: StoredDevice, msg: AlarmMessage, ttlSeco
     keys: { p256dh: device.p256dh, auth: device.auth },
   };
   const payload = await buildPushPayload(
-    { data: JSON.stringify(msg), options: { ttl: ttlSeconds, urgency: "high", topic: msg.tag.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32) } },
+    {
+      data: JSON.stringify(msg),
+      options: {
+        ttl: ttlSeconds,
+        urgency: "high",
+        topic: msg.tag.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32),
+      },
+    },
     subscription,
-    { subject: "mailto:alerts@nalamvoice.app", publicKey: keys.publicKey, privateKey: keys.privateKey },
+    {
+      subject: "mailto:alerts@nalamvoice.app",
+      publicKey: keys.publicKey,
+      privateKey: keys.privateKey,
+    },
   );
   const res = await fetch(device.endpoint, payload);
-  if (!res.ok) console.error(`Push send failed [${res.status}]: ${await res.text().catch(() => "")}`);
+  if (!res.ok)
+    console.error(`Push send failed [${res.status}]: ${await res.text().catch(() => "")}`);
   return res.status;
 }

@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getAlarmKey, removeAlarmDevice, saveAlarmDevice, sendTestAlarm } from "@/lib/push.functions";
+import {
+  getAlarmKey,
+  removeAlarmDevice,
+  saveAlarmDevice,
+  sendTestAlarm,
+} from "@/lib/push.functions";
 import type { Lang, PushSync } from "@/lib/nalam";
 
 export type AlarmStatus =
-  | "checking"
-  | "unsupported"
-  | "needs-install"
-  | "in-frame"
-  | "off"
-  | "on"
-  | "denied"
-  | "busy";
+  "checking" | "unsupported" | "needs-install" | "in-frame" | "off" | "on" | "denied" | "busy";
 
 const SW_URL = "/push-sw.js";
 const FLAG = "nalam-voice:alarms";
@@ -24,16 +22,25 @@ function keyBytes(b64: string): Uint8Array<ArrayBuffer> {
 }
 
 function isIOS() {
-  return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return (
+    /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
 }
 
 function isStandalone() {
-  return window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
 }
 
 function subJson(sub: PushSubscription) {
   const j = sub.toJSON();
-  return { endpoint: sub.endpoint, keys: { p256dh: j.keys?.["p256dh"] ?? "", auth: j.keys?.["auth"] ?? "" } };
+  return {
+    endpoint: sub.endpoint,
+    keys: { p256dh: j.keys?.["p256dh"] ?? "", auth: j.keys?.["auth"] ?? "" },
+  };
 }
 
 function timeZone() {
@@ -41,6 +48,25 @@ function timeZone() {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
   } catch {
     return "Asia/Kolkata";
+  }
+}
+
+async function subscribeSilently(create: boolean): Promise<PushSubscription | null> {
+  try {
+    const reg = create
+      ? await navigator.serviceWorker.register(SW_URL, { scope: "/" })
+      : await navigator.serviceWorker.getRegistration("/");
+    if (!reg) return null;
+    const existing = await reg.pushManager.getSubscription();
+    if (existing || !create) return existing;
+    await navigator.serviceWorker.ready;
+    const { publicKey } = await getAlarmKey();
+    return await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: keyBytes(publicKey),
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -54,14 +80,18 @@ export function useAlarms() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const hasPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+      const hasPush =
+        "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
       if (!hasPush) return setStatus(isIOS() && !isStandalone() ? "needs-install" : "unsupported");
       if (window.top !== window.self) return setStatus("in-frame");
       if (Notification.permission === "denied") return setStatus("denied");
-      const reg = await navigator.serviceWorker.getRegistration(SW_URL).catch(() => undefined);
-      const sub = await reg?.pushManager.getSubscription().catch(() => null);
+      const wanted = window.localStorage.getItem(FLAG) === "on";
+      let sub = await subscribeSilently(false);
+      // The browser sometimes drops a subscription; alarms were wanted and allowed, so quietly renew it.
+      if (!sub && wanted && Notification.permission === "granted")
+        sub = await subscribeSilently(true);
       if (cancelled) return;
-      if (sub && window.localStorage.getItem(FLAG) === "on") {
+      if (sub && wanted) {
         subRef.current = sub;
         setStatus("on");
       } else setStatus("off");
@@ -96,10 +126,14 @@ export function useAlarms() {
 
   const enable = useCallback(
     async (data: PushSync, lang: Lang): Promise<AlarmStatus> => {
-      if (status === "needs-install" || status === "unsupported" || status === "in-frame") return status;
+      if (status === "needs-install" || status === "unsupported" || status === "in-frame")
+        return status;
       setStatus("busy");
       try {
-        const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+        const perm =
+          Notification.permission === "granted"
+            ? "granted"
+            : await Notification.requestPermission();
         if (perm !== "granted") {
           const s = perm === "denied" ? "denied" : "off";
           setStatus(s);
@@ -109,7 +143,11 @@ export function useAlarms() {
         await navigator.serviceWorker.ready;
         const { publicKey } = await getAlarmKey();
         let sub = await reg.pushManager.getSubscription();
-        if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
+        if (!sub)
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: keyBytes(publicKey),
+          });
         subRef.current = sub;
         lastSent.current = "";
         await push(data, lang);

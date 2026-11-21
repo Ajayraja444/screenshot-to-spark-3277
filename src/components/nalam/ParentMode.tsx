@@ -187,7 +187,7 @@ function NextMedicineCard({ state, lang }: { state: NalamState; lang: Lang }) {
           {next.dose ? ` ${next.dose}` : ""})
         </span>
       </p>
-      <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-card/80 px-3 py-1.5 text-base font-semibold text-foreground">
+      <p className="mt-2 w-fit rounded-2xl bg-card/80 px-3 py-1.5 text-base font-semibold leading-snug text-foreground">
         ⏳ {takeWithinText(state, next.slot, lang)}
       </p>
     </section>

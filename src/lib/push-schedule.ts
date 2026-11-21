@@ -52,7 +52,10 @@ export function localClock(now: Date, timeZone: string): { day: string; minutes:
     return localClock(now, "Asia/Kolkata");
   }
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
-  return { day: `${get("year")}-${get("month")}-${get("day")}`, minutes: Number(get("hour")) * 60 + Number(get("minute")) };
+  return {
+    day: `${get("year")}-${get("month")}-${get("day")}`,
+    minutes: Number(get("hour")) * 60 + Number(get("minute")),
+  };
 }
 
 function toMinutes(hhmm: string): number | undefined {
@@ -86,7 +89,12 @@ export function duePushes(d: PushDeviceState, now: Date): DuePush[] {
     if (d.missAfterMin < 30) continue;
     const nudgeAt = at + Math.floor(d.missAfterMin / 2);
     const nudgeKey = `${slot}@${p.time}:nudge`;
-    if (nudgeAt < 1440 && minutes >= nudgeAt && minutes < nudgeAt + PUSH_CATCHUP_MIN && !sent.has(nudgeKey)) {
+    if (
+      nudgeAt < 1440 &&
+      minutes >= nudgeAt &&
+      minutes < nudgeAt + PUSH_CATCHUP_MIN &&
+      !sent.has(nudgeKey)
+    ) {
       out.push({ key: nudgeKey, slot, kind: "nudge", title: p.nudgeTitle, body: p.nudgeBody });
     }
   }

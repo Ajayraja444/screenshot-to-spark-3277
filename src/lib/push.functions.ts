@@ -7,7 +7,10 @@ const slotPlan = z.object({
   body: z.string().min(1).max(600),
   nudgeTitle: z.string().min(1).max(120),
   nudgeBody: z.string().min(1).max(300),
-  until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  until: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
 });
 
 const endpointSchema = z
@@ -23,7 +26,11 @@ const deviceSchema = z.object({
   }),
   timezone: z.string().min(1).max(64),
   lang: z.enum(["en", "ta", "hi"]),
-  plan: z.object({ morning: slotPlan.optional(), afternoon: slotPlan.optional(), night: slotPlan.optional() }),
+  plan: z.object({
+    morning: slotPlan.optional(),
+    afternoon: slotPlan.optional(),
+    night: slotPlan.optional(),
+  }),
   doneDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   doneSlots: z.array(z.enum(["morning", "afternoon", "night"])).max(3),
   missAfterMin: z.number().int().min(15).max(720),
@@ -88,11 +95,16 @@ export const sendTestAlarm = createServerFn({ method: "POST" })
         : row.lang === "hi"
           ? "Test alarm aa gaya! Dawai ke samay aise hi aayega."
           : "Test alarm received! Medicine reminders will arrive just like this.";
-    const status = await sendAlarm(row, { title: "💊 Nalam Voice test alarm", body, tag: "nalam-test", url: "/" }, 300);
+    const status = await sendAlarm(
+      row,
+      { title: "💊 Nalam Voice test alarm", body, tag: "nalam-test", url: "/" },
+      300,
+    );
     if (status === 404 || status === 410) {
       await supabaseAdmin.from("push_devices").delete().eq("endpoint", row.endpoint);
       throw new Error("This phone stopped accepting alarms — please turn them on again.");
     }
-    if (status >= 400) throw new Error(`The phone's notification service refused the alarm (${status}).`);
+    if (status >= 400)
+      throw new Error(`The phone's notification service refused the alarm (${status}).`);
     return { ok: true };
   });

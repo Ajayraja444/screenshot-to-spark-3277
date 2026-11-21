@@ -49,6 +49,7 @@ export const PARENT_COPY: Record<
     nalamSays: "Nalam Voice",
     didntHear: "Mannikkanum, kekkala. Thirumba button-a thottu pesunga.",
     micBlocked: "Microphone-ku permission kudunga, appo dhaan naan ketka mudiyum.",
+    alarmPrompt: "App moodi irundhaalum, maathirai time-ku phone-la alarm varum.",
   },
   hi: {
     nextMedicine: "Agli dawai",
@@ -64,5 +65,6 @@ export const PARENT_COPY: Record<
     nalamSays: "Nalam Voice",
     didntHear: "Maaf kijiye, sunai nahi diya. Button dabakar phir se boliye.",
     micBlocked: "Kripya microphone ki permission dijiye, tabhi main sun paungi.",
+    alarmPrompt: "App band ho tab bhi, dawai ke samay phone par alarm aayega.",
   },
 };
