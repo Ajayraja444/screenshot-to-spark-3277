@@ -1039,3 +1039,24 @@ export function buildPushSync(state: NalamState, lang: Lang): PushSync {
   }
   return { plan, doneDay: state.day, doneSlots, missAfterMin: state.missAfterMin };
 }
+
+// ---------- Live voice talk ----------
+
+/** Plain-text summary of today's medicines that the live voice helper may refer to (no log, no personal data). */
+export function buildVoiceContext(state: NalamState, now: Date): string {
+  const lines = [`Today is ${format(now, "EEEE, d MMMM")}, current time ${format(now, "h:mm a")}.`];
+  for (const slot of SLOTS) {
+    const pills = state.pills.filter((p) => p.slot === slot);
+    if (!pills.length) continue;
+    lines.push(`${SLOT_META[slot].label} (take ${doseWindowText(state, slot)}):`);
+    for (const p of pills) {
+      const extra = [p.endsOn ? `course ends ${p.endsOn}` : "", p.note ?? ""].filter(Boolean).join("; ");
+      lines.push(
+        `- ${p.name}${p.dose ? ` ${p.dose}` : ""}, ${STRIP_LABEL[p.strip]}, ${plainLabel(p.name)}, ${mealPhrase(p).toLowerCase()} — ${STATUS_LABEL[p.status]}${extra ? ` (${extra})` : ""}`,
+      );
+    }
+  }
+  const low = lowStock(state);
+  if (low.length) lines.push(`Running low: ${low.map((l) => `${l.name} (${l.left} left)`).join(", ")}.`);
+  return lines.join("\n").slice(0, 2000);
+}

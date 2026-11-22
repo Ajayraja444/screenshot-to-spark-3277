@@ -80,3 +80,15 @@ describe("Phone alarms when the app is closed", () => {
     expect(buildPushSync(createSeed(at(13, 15)), "en").doneSlots).toEqual(["morning"]);
   });
 });
+
+import { buildVoiceContext } from "./nalam";
+
+describe("Live voice talk context", () => {
+  it("tells the voice helper today's medicines with strip, meal, status and take window", () => {
+    const text = buildVoiceContext(createSeed(at(13, 15)), at(13, 15));
+    expect(text).toContain("Afternoon (take 1:30 PM – 3:30 PM):");
+    expect(text).toContain("- Dolo 650mg, Blue Strip, Fever & Pain Tablet, after lunch — Due Now");
+    expect(text).toContain("Running low: Dolo (4 left).");
+    expect(text.length).toBeLessThanOrEqual(2000);
+  });
+});

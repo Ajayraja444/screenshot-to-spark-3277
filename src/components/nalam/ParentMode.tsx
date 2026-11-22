@@ -18,6 +18,7 @@ import { useSpeech, type VoiceState } from "@/hooks/use-speech";
 import { STATUS_TINT, StatusBadge, StripVisual } from "./pill-visuals";
 import { DayTimeline } from "./DayTimeline";
 import { AlarmControl } from "./AlarmControl";
+import { LiveTalk } from "./LiveTalk";
 import type { Alarms } from "@/hooks/use-push";
 
 interface Props {
@@ -84,6 +85,8 @@ export function ParentMode({ state, getState, setState, lang, now, alarms }: Pro
           <AlarmControl state={state} lang={lang} alarms={alarms} compact />
         </div>
       )}
+
+      <LiveTalk state={state} lang={lang} />
 
       <p className="hidden font-display text-sm font-semibold uppercase tracking-wider text-muted-foreground lg:block">
         {copy.trySaying}
